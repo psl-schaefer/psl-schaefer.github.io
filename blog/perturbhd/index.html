@@ -1,0 +1,432 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Benchmarking Frontier LLMs Against “Virtual Cell” Models: A Note on PerturbHD · Philipp Sven Lars Schäfer</title><meta name="description" content="Evaluating virtual cell models for hit discovery makes sense, but single-gene CRISPR benchmarks need cross-context Perturb-seq as a baseline."><link rel="canonical" href="https://psl-schaefer.github.io/blog/perturbhd/"><meta property="og:title" content="Benchmarking Frontier LLMs Against “Virtual Cell” Models: A Note on PerturbHD"><meta property="og:description" content="Evaluating virtual cell models for hit discovery makes sense, but single-gene CRISPR benchmarks need cross-context Perturb-seq as a baseline."><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="sitemap" href="/sitemap.xml"><script>
+      // Follows the system setting unless the reader picked light or dark here.
+      const theme = localStorage.getItem('theme');
+      if (theme) document.documentElement.dataset.theme = theme;
+    </script><link rel="stylesheet" href="/_astro/_id_.BNLSuGWh.css"><link rel="stylesheet" href="/_astro/Base.DKPpW0nz.css"></head><body><header class="top"><a href="/"><b>Philipp Sven Lars Schäfer</b></a><nav aria-label="Main"><a href="/blog/" aria-current="page">Blog</a><a href="/papers/">Papers</a><a href="/software/">Software</a><a href="/cv/">CV</a><button id="theme" type="button" aria-label="Switch between light and dark"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><circle cx="10" cy="10" r="7.5" fill="none" stroke="currentColor" stroke-width="1.6"></circle><path d="M10 2.5a7.5 7.5 0 0 1 0 15z" fill="currentColor"></path></svg></button></nav></header><main class="read"><div class="title"><h1>Benchmarking Frontier LLMs Against “Virtual Cell” Models: A Note on PerturbHD</h1><p>Evaluating virtual cell models for hit discovery makes sense, but single-gene CRISPR benchmarks need cross-context Perturb-seq as a baseline.</p><p class="meta">Essays · 28 December 2026 · 7 min read</p></div><aside><nav class="toc" aria-label="On this page"><b>On this page</b><a href="#tldr">TL;DR</a><a href="#what-perturbhd-gets-right">What PerturbHD gets right</a><a href="#what-is-missing-cross-context-perturb-seq">What is missing: cross-context Perturb-seq</a><a href="#testing-cross-context-perturb-seq-on-perturbhd">Testing cross-context Perturb-seq on PerturbHD</a><a href="#why-cross-context-transfer-is-the-real-baseline-for-single-gene-crispr">Why cross-context transfer is the real baseline for single-gene CRISPR</a><a href="#footnote-label">References</a></nav></aside><article><div class="tldr"><h2 id="tldr">TL;DR</h2>
+<ul>
+<li><strong>Good benchmark setup:</strong> <a href="https://doi.org/10.64898/2026.04.23.719015">PerturbHD</a> evaluates perturbation models on hit retrieval and benchmarks against prompted <code>Claude Opus 4.6</code>.</li>
+<li><strong>Missing prior:</strong> Neither the tested models nor the baselines use <strong>Perturb-seq data from other cell lines</strong> (<code>PRESAGE</code> was run without its Perturb-seq priors).</li>
+<li><strong>Cross-context Perturb-seq wins:</strong> Adding cross-context Perturb-seq to PerturbHD’s linear baseline beats both base <code>PRESAGE</code> and <code>Claude Opus 4.6</code> across all four cell lines (<a href="https://github.com/psl-schaefer/blog-code/tree/main/perturbhd">code</a>).</li>
+</ul></div>
+<p>In their April 2026 preprint <em>Are Current AI Virtual Cell Models Useful for Scientific Discovery?</em>,<sup><a href="#fn-perturbhd" id="fnref-perturbhd" data-footnote-ref="" aria-describedby="footnote-label">1</a></sup> Michael Bereket and Jure Leskovec introduce <strong>PerturbHD</strong>, an evaluation framework that tests perturbation-response models on two phenotypic hit-discovery tasks across four essential-gene CRISPRi Perturb-seq screens (K562, RPE1, HepG2, and Jurkat):<sup><a href="#fn-replogle2022" id="fnref-replogle2022" data-footnote-ref="" aria-describedby="footnote-label">2</a></sup><sup><a href="#fn-trade" id="fnref-trade" data-footnote-ref="" aria-describedby="footnote-label">3</a></sup></p>
+<ol>
+<li><strong>Experiment prioritization:</strong> given a fixed screening budget (e.g. testing the top 5% of candidate knockdowns), what fraction of the true hits (e.g. the top 2% of knockdowns upregulating an MSigDB Hallmark pathway) does a model recover?</li>
+<li><strong>Experiment simulation:</strong> if we call hits directly from model predictions while controlling the empirical false discovery rate (e.g. at 20% FDR), what fraction of true hits can we recover without running the screen?</li>
+</ol>
+<p>I like the direction of this paper, in particular two choices in how the evaluation is set up: scoring models on decision-oriented hit retrieval, and benchmarking against a frontier LLM. However, neither the evaluated models nor the baselines use <strong>Perturb-seq data from other cellular contexts</strong>, even though existing screens are the most informative prior we have for single-gene CRISPR prediction. Thus, I’d take the paper’s empirical conclusions with a grain of salt.</p>
+<h2 id="what-perturbhd-gets-right">What PerturbHD gets right</h2>
+<p>First, <strong>evaluating models through retrieval and prioritization is often more valuable than arguing over abstract profile distances alone</strong>. If a lab wants to use a perturbation model to pick 50 genes for a follow-up screen, an average MSE of 0.04 or a Pearson correlation of 0.6 across 5,000 genes does not tell you whether the right candidates end up in your top 50. Formulating the evaluation around recall at a fixed experimental budget maps directly onto that screening decision (a point we also make in our <a href="https://doi.org/10.64898/2026.07.23.740433">recent evaluation preprint</a>).<sup><a href="#fn-schaferprincipledevaluationsinglecell2026" id="fnref-schaferprincipledevaluationsinglecell2026" data-footnote-ref="" aria-describedby="footnote-label">4</a></sup></p>
+<p>Second, <strong>including a frontier LLM as a baseline makes a lot of sense</strong>. Bereket and Leskovec prompt Claude Opus 4.6 with the training knockdowns, their pathway scores, and the test gene symbols, and ask it to score and rank the unseen test genes directly. Frontier LLMs encode a lot of curated pathway and gene-function knowledge, and across several biological tasks they already match or beat specialized models out of the box—from ranking hits across 1,920 public CRISPR phenotypic screens in AssayBench<sup><a href="#fn-brouwerassaybenchassaylevelvirtual2026" id="fnref-brouwerassaybenchassaylevelvirtual2026" data-footnote-ref="" aria-describedby="footnote-label">5</a></sup> (though I am also not sure about the baselines used there, which seem a bit weak and unrealistic) to annotating cell types from marker genes in scRNA-seq.<sup><a href="#fn-houassessinggpt4cell2024" id="fnref-houassessinggpt4cell2024" data-footnote-ref="" aria-describedby="footnote-label">6</a></sup> Whenever a task gives the model gene names or an assay description, a prompted frontier LLM is a natural baseline that specialized models should have to beat.</p>
+<h2 id="what-is-missing-cross-context-perturb-seq">What is missing: cross-context Perturb-seq</h2>
+<p>PerturbHD only evaluates three perturbation models—GEARS,<sup><a href="#fn-gears" id="fnref-gears" data-footnote-ref="" aria-describedby="footnote-label">7</a></sup> a GenePT linear model,<sup><a href="#fn-chensimpleeffectiveembedding2024" id="fnref-chensimpleeffectiveembedding2024" data-footnote-ref="" aria-describedby="footnote-label">8</a></sup><sup><a href="#fn-genepert" id="fnref-genepert" data-footnote-ref="" aria-describedby="footnote-label">9</a></sup> and <strong>PRESAGE</strong><sup><a href="#fn-presage" id="fnref-presage" data-footnote-ref="" aria-describedby="footnote-label">10</a></sup>—plus prompted <strong>Claude Opus 4.6</strong>. Among those three, PRESAGE is the strongest specialized model, while Claude Opus 4.6 slightly beats PRESAGE across all four cell lines on both prioritization and simulation, with all tested models remaining well below the experimental replicate.<sup><a href="#fn-replicate_note" id="fnref-replicate_note" data-footnote-ref="" aria-describedby="footnote-label">11</a></sup></p>
+<p>More important than the small number of tested models is <em>which</em> version of PRESAGE was run. Looking at the training configuration in the <a href="https://github.com/snap-stanford/perturb-hd"><code>perturb-hd</code> repository</a>, PRESAGE was trained only with its default 40-source prior list. Those priors combine general gene annotations (pathway databases, protein embeddings, and text embeddings) with genetic perturbation screens that measure cell survival or morphology rather than gene expression (DepMap CRISPR viability and four Cell Painting imaging screens). Crucially, PRESAGE was <strong>not</strong> given Perturb-seq profiles from any other cell line, i.e. the <code>PRESAGE (+Perturb-seq)</code> variant from the original PRESAGE paper.<sup><a href="#fn-presage" id="fnref-presage-2" data-footnote-ref="" aria-describedby="footnote-label">10</a></sup></p>
+<p>Why does that matter so much? Because Littman et al. already ran this exact ablation on the same four essential-gene screens (Extended Data Figures 8 and 12 of the PRESAGE paper).<sup><a href="#fn-presage" id="fnref-presage-3" data-footnote-ref="" aria-describedby="footnote-label">10</a></sup> Relative to <code>PRESAGE (+Perturb-seq)</code>, dropping cross-cell-line Perturb-seq—the configuration used in PerturbHD—reduces response-direction cosine similarity by 19–28% and phenocopy Recall@10 by 21–32% across K562, RPE1, HepG2, and Jurkat. Conversely, keeping <em>only</em> Perturb-seq from the other cell lines and throwing away all 40 pathway, text, protein, viability, and imaging priors (<code>PRESAGE (Perturb-seq only)</code>) slightly <em>beats</em> <code>PRESAGE (+Perturb-seq)</code> on effect-size AUROC (+0.6% to +0.8%) and comes within 1–5% on cosine similarity and 0.4–7.4% on Recall@10.</p>
+<p>This also reframes the headline result that Claude Opus 4.6 ties or beats PRESAGE. PerturbHD evaluates roughly 2,000 well-studied <em>essential</em> genes on canonical MSigDB Hallmark pathways (<code>MYC_TARGETS</code>, <code>P53_PATHWAY</code>, <code>MTORC1_SIGNALING</code>, and so on). Given the gene symbols and the pathway name, a frontier LLM legitimately draws on decades of pathway literature and published functional genomics screens. PRESAGE, on the other hand, was not run in the configuration that would be most realistic in practice, namely including Perturb-seq datasets from other cell lines.</p>
+<h2 id="testing-cross-context-perturb-seq-on-perturbhd">Testing cross-context Perturb-seq on PerturbHD</h2>
+<p>Because Bereket and Leskovec released their splits, Hallmark AUCell scores, and precomputed model predictions <a href="https://github.com/snap-stanford/perturb-hd/blob/main/download_precomputed_data.py">on Figshare</a> (including the per-gene hit scores from Claude Opus 4.6), we can check directly what happens on their exact test splits when cross-context Perturb-seq is included.</p>
+<p>To test this, I put a small <a href="https://github.com/psl-schaefer/blog-code/tree/main/perturbhd">standalone script</a> together (with the help of Gemini Carbon) that verifies exact numerical reproduction of PerturbHD’s published numbers and adds two cross-context Perturb-seq baselines.</p>
+<p>In PerturbHD, expression-based models are scored on each target cell line <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>c</mi><mo>∈</mo><mo stretchy="false">{</mo><mtext>K562</mtext><mo separator="true">,</mo><mtext>RPE1</mtext><mo separator="true">,</mo><mtext>HepG2</mtext><mo separator="true">,</mo><mtext>Jurkat</mtext><mo stretchy="false">}</mo></mrow><annotation encoding="application/x-tex">c \in \{\text{K562}, \text{RPE1}, \text{HepG2}, \text{Jurkat}\}</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.5782em;vertical-align:-0.0391em;"></span><span class="mord mathnormal">c</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">∈</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mopen">{</span><span class="mord text"><span class="mord">K562</span></span><span class="mpunct">,</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord text"><span class="mord">RPE1</span></span><span class="mpunct">,</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord text"><span class="mord">HepG2</span></span><span class="mpunct">,</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord text"><span class="mord">Jurkat</span></span><span class="mclose">}</span></span></span></span> in two stages. First, a model predicts gene-level expression changes for unseen knockdowns in cell line <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>c</mi></mrow><annotation encoding="application/x-tex">c</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal">c</span></span></span></span>; in PerturbHD’s <code>Linear (GenePT)</code> baseline, this is a ridge regression (<code>RidgeCV</code>) trained on cell line <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>c</mi></mrow><annotation encoding="application/x-tex">c</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal">c</span></span></span></span>‘s training knockdowns using <code>GenePT</code> text embeddings as input. Second, another regression model (fit on the same training split using <code>TabPFN</code><sup><a href="#fn-hollmannaccuratepredictionssmall2025" id="fnref-hollmannaccuratepredictionssmall2025" data-footnote-ref="" aria-describedby="footnote-label">12</a></sup> on 100 principal components) maps those predicted expression profiles to Hallmark <code>AUCell</code> pathway scores.<sup><a href="#fn-stage2_note" id="fnref-stage2_note" data-footnote-ref="" aria-describedby="footnote-label">13</a></sup></p>
+<p>We evaluate two cross-context baselines on each target cell line <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>c</mi></mrow><annotation encoding="application/x-tex">c</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal">c</span></span></span></span>, using strictly the <em>other three</em> screens (<span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msup><mi>c</mi><mo mathvariant="normal" lspace="0em" rspace="0em">′</mo></msup><mo mathvariant="normal">≠</mo><mi>c</mi></mrow><annotation encoding="application/x-tex">c' \neq c</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.9463em;vertical-align:-0.1944em;"></span><span class="mord"><span class="mord mathnormal">c</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.7519em;"><span style="top:-3.063em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight">′</span></span></span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel"><span class="mrel"><span class="mord vbox"><span class="thinbox"><span class="rlap"><span class="strut" style="height:0.8889em;vertical-align:-0.1944em;"></span><span class="inner"><span class="mord"><span class="mrel"></span></span></span><span class="fix"></span></span></span></span></span><span class="mspace nobreak"></span><span class="mrel">=</span></span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal">c</span></span></span></span>):</p>
+<ul>
+<li><strong>Direct avg. (Perturb-seq):</strong> simply averages each knockdown’s observed Hallmark <code>AUCell</code> score across the other three cell lines, with zero learned parameters and zero training data from target cell line <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>c</mi></mrow><annotation encoding="application/x-tex">c</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal">c</span></span></span></span>.</li>
+<li><strong>Linear (Perturb-seq):</strong> runs PerturbHD’s exact two-stage linear pipeline (<code>RidgeCV</code> followed by <code>TabPFN</code> on 100 PCs), swapping only the <code>GenePT</code> embeddings for concatenated 128-component PCA embeddings of observed Perturb-seq profiles from the other three screens (zero-imputing genes missing in a source screen), following the cross-context prior recipe in <code>PRESAGE (+Perturb-seq)</code>.<sup><a href="#fn-presage" id="fnref-presage-4" data-footnote-ref="" aria-describedby="footnote-label">10</a></sup></li>
+</ul>
+<figure><div class="frame"><div class="scroll"><svg data-fig="f-088e134c" role="img" aria-label="Two rows of grouped bar charts across K562, RPE1, HepG2, and Jurkat comparing PerturbHD&#x27;s baselines in blue against Direct avg. (Perturb-seq) and Linear (Perturb-seq) in orange and the experimental replicate in grey, for experiment prioritization (recall at 5% budget) on top and experiment simulation (recall at 20% FDR) below" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 512" style="min-width:580px;font-family:&#x27;Literata Variable&#x27;,Georgia,serif">
+<style>[data-fig="f-088e134c"] .ax{stroke:var(--line,#dfe2e8);stroke-width:1}[data-fig="f-088e134c"] .xbase{stroke:var(--ink,#16181d);stroke-width:1.1;opacity:.45}[data-fig="f-088e134c"] .lbl{fill:var(--ink,#16181d);font-size:13px;font-weight:600}[data-fig="f-088e134c"] .hd{fill:var(--ink,#16181d);font-size:13.5px;font-weight:600}[data-fig="f-088e134c"] .tk{fill:var(--soft,#5c6370);font-size:11.5px}[data-fig="f-088e134c"] .xl{fill:var(--ink,#16181d);font-size:11px}[data-fig="f-088e134c"] .xl.added{fill:var(--neg,#e0622d);font-weight:600}[data-fig="f-088e134c"] .lg{fill:var(--soft,#5c6370);font-size:11.5px}
+</style>
+<rect x="52" y="10" width="11" height="11" rx="2" fill="#6b90e8" style="fill:color-mix(in oklab, var(--pos, #1c4ed8) 64%, var(--zero, #f1f3f7))"></rect>
+<text x="67" y="20" class="lg">PerturbHD models (no cross-context Perturb-seq)</text>
+<rect x="358" y="10" width="11" height="11" rx="2" fill="#e0622d" style="fill:var(--neg, #e0622d)"></rect>
+<text x="373" y="20" class="lg">Cross-context Perturb-seq</text>
+<rect x="544" y="10" width="11" height="11" rx="2" fill="#8c929e" style="fill:color-mix(in oklab, var(--ink, #16181d) 44%, var(--zero, #f1f3f7))"></rect>
+<text x="559" y="20" class="lg">Experimental replicate</text>
+<text x="52" y="42" class="hd">a  Experiment prioritization (recall at 5% budget)</text>
+<text x="128.0" y="63" text-anchor="middle" class="lbl">K562</text>
+<text x="45" y="214.0" text-anchor="end" class="tk">0%</text>
+<line x1="52" y1="165.8" x2="204" y2="165.8" class="ax" stroke-dasharray="2.5 3"></line>
+<text x="45" y="169.8" text-anchor="end" class="tk">25%</text>
+<line x1="52" y1="121.5" x2="204" y2="121.5" class="ax" stroke-dasharray="2.5 3"></line>
+<text x="45" y="125.5" text-anchor="end" class="tk">50%</text>
+<line x1="52" y1="77.3" x2="204" y2="77.3" class="ax" stroke-dasharray="2.5 3"></line>
+<text x="45" y="81.3" text-anchor="end" class="tk">75%</text>
+<rect x="53.8" y="201.0" width="15.4" height="9.0" rx="1.6" fill="#d8dce5" style="fill:color-mix(in oklab, var(--ink, #16181d) 18%, var(--zero, #f1f3f7))"></rect>
+<circle cx="59.8" cy="201.1" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="61.5" cy="201.0" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="63.2" cy="201.0" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<rect x="72.8" y="149.3" width="15.4" height="60.7" rx="1.6" fill="#b2c5f2" style="fill:color-mix(in oklab, var(--pos, #1c4ed8) 32%, var(--zero, #f1f3f7))"></rect>
+<circle cx="78.8" cy="154.5" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="80.5" cy="152.4" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="82.2" cy="141.0" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<rect x="91.8" y="150.6" width="15.4" height="59.4" rx="1.6" fill="#93aeee" style="fill:color-mix(in oklab, var(--pos, #1c4ed8) 46%, var(--zero, #f1f3f7))"></rect>
+<circle cx="97.8" cy="157.4" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="99.5" cy="155.8" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="101.2" cy="138.7" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<rect x="110.8" y="133.3" width="15.4" height="76.7" rx="1.6" fill="#6b90e8" style="fill:color-mix(in oklab, var(--pos, #1c4ed8) 64%, var(--zero, #f1f3f7))"></rect>
+<circle cx="116.8" cy="141.2" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="118.5" cy="136.8" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="120.2" cy="121.9" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<rect x="129.8" y="130.0" width="15.4" height="80.0" rx="1.6" fill="#3f6fe0" style="fill:color-mix(in oklab, var(--pos, #1c4ed8) 84%, var(--zero, #f1f3f7))"></rect>
+<circle cx="135.8" cy="133.1" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="137.5" cy="132.4" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="139.2" cy="124.7" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<rect x="148.8" y="158.2" width="15.4" height="51.8" rx="1.6" fill="#efb092" style="fill:color-mix(in oklab, var(--neg, #e0622d) 48%, var(--zero, #f1f3f7))"></rect>
+<circle cx="154.8" cy="162.3" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="156.5" cy="157.5" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="158.2" cy="154.8" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<rect x="167.8" y="110.1" width="15.4" height="99.9" rx="1.6" fill="#e0622d" style="fill:var(--neg, #e0622d)"></rect>
+<circle cx="173.8" cy="111.6" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="175.5" cy="111.3" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="177.2" cy="107.5" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<rect x="186.8" y="91.7" width="15.4" height="118.3" rx="1.6" fill="#8c929e" style="fill:color-mix(in oklab, var(--ink, #16181d) 44%, var(--zero, #f1f3f7))"></rect>
+<circle cx="192.8" cy="97.4" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="194.5" cy="97.3" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="196.2" cy="80.4" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<line x1="52" y1="210.0" x2="204" y2="210.0" class="xbase"></line>
+<text x="296.0" y="63" text-anchor="middle" class="lbl">RPE1</text>
+<line x1="220" y1="165.8" x2="372" y2="165.8" class="ax" stroke-dasharray="2.5 3"></line>
+<line x1="220" y1="121.5" x2="372" y2="121.5" class="ax" stroke-dasharray="2.5 3"></line>
+<line x1="220" y1="77.3" x2="372" y2="77.3" class="ax" stroke-dasharray="2.5 3"></line>
+<rect x="221.8" y="200.9" width="15.4" height="9.1" rx="1.6" fill="#d8dce5" style="fill:color-mix(in oklab, var(--ink, #16181d) 18%, var(--zero, #f1f3f7))"></rect>
+<circle cx="227.8" cy="200.9" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="229.5" cy="200.9" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="231.2" cy="200.9" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<rect x="240.8" y="156.6" width="15.4" height="53.4" rx="1.6" fill="#b2c5f2" style="fill:color-mix(in oklab, var(--pos, #1c4ed8) 32%, var(--zero, #f1f3f7))"></rect>
+<circle cx="246.8" cy="161.9" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="248.5" cy="155.2" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="250.2" cy="152.7" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<rect x="259.8" y="152.2" width="15.4" height="57.8" rx="1.6" fill="#93aeee" style="fill:color-mix(in oklab, var(--pos, #1c4ed8) 46%, var(--zero, #f1f3f7))"></rect>
+<circle cx="265.8" cy="155.5" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="267.5" cy="151.6" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="269.2" cy="149.5" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<rect x="278.8" y="143.2" width="15.4" height="66.8" rx="1.6" fill="#6b90e8" style="fill:color-mix(in oklab, var(--pos, #1c4ed8) 64%, var(--zero, #f1f3f7))"></rect>
+<circle cx="284.8" cy="148.4" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="286.5" cy="141.0" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="288.2" cy="140.3" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<rect x="297.8" y="139.1" width="15.4" height="70.9" rx="1.6" fill="#3f6fe0" style="fill:color-mix(in oklab, var(--pos, #1c4ed8) 84%, var(--zero, #f1f3f7))"></rect>
+<circle cx="303.8" cy="140.8" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="305.5" cy="139.3" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="307.2" cy="137.3" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<rect x="316.8" y="159.3" width="15.4" height="50.7" rx="1.6" fill="#efb092" style="fill:color-mix(in oklab, var(--neg, #e0622d) 48%, var(--zero, #f1f3f7))"></rect>
+<circle cx="322.8" cy="161.5" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="324.5" cy="158.3" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="326.2" cy="158.0" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<rect x="335.8" y="114.2" width="15.4" height="95.8" rx="1.6" fill="#e0622d" style="fill:var(--neg, #e0622d)"></rect>
+<circle cx="341.8" cy="117.6" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="343.5" cy="113.8" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="345.2" cy="111.3" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<rect x="354.8" y="89.6" width="15.4" height="120.4" rx="1.6" fill="#8c929e" style="fill:color-mix(in oklab, var(--ink, #16181d) 44%, var(--zero, #f1f3f7))"></rect>
+<circle cx="360.8" cy="91.8" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="362.5" cy="89.7" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="364.2" cy="87.2" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<line x1="220" y1="210.0" x2="372" y2="210.0" class="xbase"></line>
+<text x="464.0" y="63" text-anchor="middle" class="lbl">HepG2</text>
+<line x1="388" y1="165.8" x2="540" y2="165.8" class="ax" stroke-dasharray="2.5 3"></line>
+<line x1="388" y1="121.5" x2="540" y2="121.5" class="ax" stroke-dasharray="2.5 3"></line>
+<line x1="388" y1="77.3" x2="540" y2="77.3" class="ax" stroke-dasharray="2.5 3"></line>
+<rect x="389.8" y="201.0" width="15.4" height="9.0" rx="1.6" fill="#d8dce5" style="fill:color-mix(in oklab, var(--ink, #16181d) 18%, var(--zero, #f1f3f7))"></rect>
+<circle cx="395.8" cy="201.0" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="397.5" cy="201.0" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="399.2" cy="201.0" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<rect x="408.8" y="161.0" width="15.4" height="49.0" rx="1.6" fill="#b2c5f2" style="fill:color-mix(in oklab, var(--pos, #1c4ed8) 32%, var(--zero, #f1f3f7))"></rect>
+<circle cx="414.8" cy="167.9" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="416.5" cy="164.8" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="418.2" cy="150.2" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<rect x="427.8" y="147.6" width="15.4" height="62.4" rx="1.6" fill="#93aeee" style="fill:color-mix(in oklab, var(--pos, #1c4ed8) 46%, var(--zero, #f1f3f7))"></rect>
+<circle cx="433.8" cy="150.4" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="435.5" cy="147.1" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="437.2" cy="145.3" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<rect x="446.8" y="142.6" width="15.4" height="67.4" rx="1.6" fill="#6b90e8" style="fill:color-mix(in oklab, var(--pos, #1c4ed8) 64%, var(--zero, #f1f3f7))"></rect>
+<circle cx="452.8" cy="144.7" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="454.5" cy="143.6" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="456.2" cy="139.5" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<rect x="465.8" y="141.3" width="15.4" height="68.7" rx="1.6" fill="#3f6fe0" style="fill:color-mix(in oklab, var(--pos, #1c4ed8) 84%, var(--zero, #f1f3f7))"></rect>
+<circle cx="471.8" cy="144.6" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="473.5" cy="139.7" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="475.2" cy="139.6" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<rect x="484.8" y="159.1" width="15.4" height="50.9" rx="1.6" fill="#efb092" style="fill:color-mix(in oklab, var(--neg, #e0622d) 48%, var(--zero, #f1f3f7))"></rect>
+<circle cx="490.8" cy="165.0" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="492.5" cy="156.3" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="494.2" cy="155.9" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<rect x="503.8" y="119.2" width="15.4" height="90.8" rx="1.6" fill="#e0622d" style="fill:var(--neg, #e0622d)"></rect>
+<circle cx="509.8" cy="122.2" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="511.5" cy="118.6" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="513.2" cy="116.8" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<rect x="522.8" y="99.2" width="15.4" height="110.8" rx="1.6" fill="#8c929e" style="fill:color-mix(in oklab, var(--ink, #16181d) 44%, var(--zero, #f1f3f7))"></rect>
+<circle cx="528.8" cy="101.0" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="530.5" cy="98.7" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="532.2" cy="97.8" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<line x1="388" y1="210.0" x2="540" y2="210.0" class="xbase"></line>
+<text x="632.0" y="63" text-anchor="middle" class="lbl">Jurkat</text>
+<line x1="556" y1="165.8" x2="708" y2="165.8" class="ax" stroke-dasharray="2.5 3"></line>
+<line x1="556" y1="121.5" x2="708" y2="121.5" class="ax" stroke-dasharray="2.5 3"></line>
+<line x1="556" y1="77.3" x2="708" y2="77.3" class="ax" stroke-dasharray="2.5 3"></line>
+<rect x="557.8" y="201.1" width="15.4" height="8.9" rx="1.6" fill="#d8dce5" style="fill:color-mix(in oklab, var(--ink, #16181d) 18%, var(--zero, #f1f3f7))"></rect>
+<circle cx="563.8" cy="201.2" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="565.5" cy="201.1" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="567.2" cy="201.1" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<rect x="576.8" y="177.8" width="15.4" height="32.2" rx="1.6" fill="#b2c5f2" style="fill:color-mix(in oklab, var(--pos, #1c4ed8) 32%, var(--zero, #f1f3f7))"></rect>
+<circle cx="582.8" cy="179.6" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="584.5" cy="178.7" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="586.2" cy="175.0" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<rect x="595.8" y="173.4" width="15.4" height="36.6" rx="1.6" fill="#93aeee" style="fill:color-mix(in oklab, var(--pos, #1c4ed8) 46%, var(--zero, #f1f3f7))"></rect>
+<circle cx="601.8" cy="175.0" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="603.5" cy="173.8" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="605.2" cy="171.2" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<rect x="614.8" y="162.6" width="15.4" height="47.4" rx="1.6" fill="#6b90e8" style="fill:color-mix(in oklab, var(--pos, #1c4ed8) 64%, var(--zero, #f1f3f7))"></rect>
+<circle cx="620.8" cy="170.4" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="622.5" cy="160.2" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="624.2" cy="157.3" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<rect x="633.8" y="160.7" width="15.4" height="49.3" rx="1.6" fill="#3f6fe0" style="fill:color-mix(in oklab, var(--pos, #1c4ed8) 84%, var(--zero, #f1f3f7))"></rect>
+<circle cx="639.8" cy="162.9" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="641.5" cy="162.1" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="643.2" cy="157.1" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<rect x="652.8" y="177.5" width="15.4" height="32.5" rx="1.6" fill="#efb092" style="fill:color-mix(in oklab, var(--neg, #e0622d) 48%, var(--zero, #f1f3f7))"></rect>
+<circle cx="658.8" cy="178.2" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="660.5" cy="178.0" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="662.2" cy="176.4" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<rect x="671.8" y="136.9" width="15.4" height="73.1" rx="1.6" fill="#e0622d" style="fill:var(--neg, #e0622d)"></rect>
+<circle cx="677.8" cy="141.0" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="679.5" cy="135.6" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="681.2" cy="134.1" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<rect x="690.8" y="123.7" width="15.4" height="86.3" rx="1.6" fill="#8c929e" style="fill:color-mix(in oklab, var(--ink, #16181d) 44%, var(--zero, #f1f3f7))"></rect>
+<circle cx="696.8" cy="128.8" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="698.5" cy="121.2" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="700.2" cy="121.1" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<line x1="556" y1="210.0" x2="708" y2="210.0" class="xbase"></line>
+<text x="52" y="246" class="hd">b  Experiment simulation (recall at 20% FDR)</text>
+<text x="45" y="398.0" text-anchor="end" class="tk">0%</text>
+<line x1="52" y1="360.7" x2="204" y2="360.7" class="ax" stroke-dasharray="2.5 3"></line>
+<text x="45" y="364.7" text-anchor="end" class="tk">10%</text>
+<line x1="52" y1="327.3" x2="204" y2="327.3" class="ax" stroke-dasharray="2.5 3"></line>
+<text x="45" y="331.3" text-anchor="end" class="tk">20%</text>
+<line x1="52" y1="294.0" x2="204" y2="294.0" class="ax" stroke-dasharray="2.5 3"></line>
+<text x="45" y="298.0" text-anchor="end" class="tk">30%</text>
+<rect x="53.8" y="393.4" width="15.4" height="0.6" rx="1.6" fill="#d8dce5" style="fill:color-mix(in oklab, var(--ink, #16181d) 18%, var(--zero, #f1f3f7))"></rect>
+<circle cx="59.8" cy="393.4" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="61.5" cy="393.4" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="63.2" cy="393.4" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<text x="63.5" y="403.0" text-anchor="end" transform="rotate(-42 63.5 403.0)" class="xl">Mean</text>
+<rect x="72.8" y="370.9" width="15.4" height="23.1" rx="1.6" fill="#b2c5f2" style="fill:color-mix(in oklab, var(--pos, #1c4ed8) 32%, var(--zero, #f1f3f7))"></rect>
+<circle cx="78.8" cy="372.4" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="80.5" cy="370.3" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="82.2" cy="369.8" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<text x="82.5" y="403.0" text-anchor="end" transform="rotate(-42 82.5 403.0)" class="xl">GEARS</text>
+<rect x="91.8" y="378.8" width="15.4" height="15.2" rx="1.6" fill="#93aeee" style="fill:color-mix(in oklab, var(--pos, #1c4ed8) 46%, var(--zero, #f1f3f7))"></rect>
+<circle cx="97.8" cy="379.8" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="99.5" cy="379.6" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="101.2" cy="376.9" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<text x="101.5" y="403.0" text-anchor="end" transform="rotate(-42 101.5 403.0)" class="xl">Linear (GenePT)</text>
+<rect x="110.8" y="365.2" width="15.4" height="28.8" rx="1.6" fill="#6b90e8" style="fill:color-mix(in oklab, var(--pos, #1c4ed8) 64%, var(--zero, #f1f3f7))"></rect>
+<circle cx="116.8" cy="368.9" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="118.5" cy="367.1" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="120.2" cy="359.8" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<text x="120.5" y="403.0" text-anchor="end" transform="rotate(-42 120.5 403.0)" class="xl">PRESAGE</text>
+<rect x="129.8" y="362.2" width="15.4" height="31.8" rx="1.6" fill="#3f6fe0" style="fill:color-mix(in oklab, var(--pos, #1c4ed8) 84%, var(--zero, #f1f3f7))"></rect>
+<circle cx="135.8" cy="366.5" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="137.5" cy="362.9" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="139.2" cy="357.2" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<text x="139.5" y="403.0" text-anchor="end" transform="rotate(-42 139.5 403.0)" class="xl">Claude 4.6</text>
+<rect x="148.8" y="376.4" width="15.4" height="17.6" rx="1.6" fill="#efb092" style="fill:color-mix(in oklab, var(--neg, #e0622d) 48%, var(--zero, #f1f3f7))"></rect>
+<circle cx="154.8" cy="378.6" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="156.5" cy="376.7" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="158.2" cy="373.7" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<text x="158.5" y="403.0" text-anchor="end" transform="rotate(-42 158.5 403.0)" class="xl added">Direct avg. (Perturb-seq)</text>
+<rect x="167.8" y="326.5" width="15.4" height="67.5" rx="1.6" fill="#e0622d" style="fill:var(--neg, #e0622d)"></rect>
+<circle cx="173.8" cy="337.0" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="175.5" cy="325.2" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="177.2" cy="317.3" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<text x="177.5" y="403.0" text-anchor="end" transform="rotate(-42 177.5 403.0)" class="xl added">Linear (Perturb-seq)</text>
+<rect x="186.8" y="290.0" width="15.4" height="104.0" rx="1.6" fill="#8c929e" style="fill:color-mix(in oklab, var(--ink, #16181d) 44%, var(--zero, #f1f3f7))"></rect>
+<circle cx="192.8" cy="313.9" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="194.5" cy="294.3" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="196.2" cy="264.0" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<text x="196.5" y="403.0" text-anchor="end" transform="rotate(-42 196.5 403.0)" class="xl">Replicate</text>
+<line x1="52" y1="394.0" x2="204" y2="394.0" class="xbase"></line>
+<line x1="220" y1="360.7" x2="372" y2="360.7" class="ax" stroke-dasharray="2.5 3"></line>
+<line x1="220" y1="327.3" x2="372" y2="327.3" class="ax" stroke-dasharray="2.5 3"></line>
+<line x1="220" y1="294.0" x2="372" y2="294.0" class="ax" stroke-dasharray="2.5 3"></line>
+<rect x="221.8" y="393.4" width="15.4" height="0.6" rx="1.6" fill="#d8dce5" style="fill:color-mix(in oklab, var(--ink, #16181d) 18%, var(--zero, #f1f3f7))"></rect>
+<circle cx="227.8" cy="393.4" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="229.5" cy="393.3" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="231.2" cy="393.3" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<text x="231.5" y="403.0" text-anchor="end" transform="rotate(-42 231.5 403.0)" class="xl">Mean</text>
+<rect x="240.8" y="365.1" width="15.4" height="28.9" rx="1.6" fill="#b2c5f2" style="fill:color-mix(in oklab, var(--pos, #1c4ed8) 32%, var(--zero, #f1f3f7))"></rect>
+<circle cx="246.8" cy="373.3" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="248.5" cy="361.3" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="250.2" cy="360.7" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<text x="250.5" y="403.0" text-anchor="end" transform="rotate(-42 250.5 403.0)" class="xl">GEARS</text>
+<rect x="259.8" y="369.6" width="15.4" height="24.4" rx="1.6" fill="#93aeee" style="fill:color-mix(in oklab, var(--pos, #1c4ed8) 46%, var(--zero, #f1f3f7))"></rect>
+<circle cx="265.8" cy="383.3" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="267.5" cy="368.7" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="269.2" cy="356.7" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<text x="269.5" y="403.0" text-anchor="end" transform="rotate(-42 269.5 403.0)" class="xl">Linear (GenePT)</text>
+<rect x="278.8" y="362.9" width="15.4" height="31.1" rx="1.6" fill="#6b90e8" style="fill:color-mix(in oklab, var(--pos, #1c4ed8) 64%, var(--zero, #f1f3f7))"></rect>
+<circle cx="284.8" cy="366.7" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="286.5" cy="362.0" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="288.2" cy="360.0" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<text x="288.5" y="403.0" text-anchor="end" transform="rotate(-42 288.5 403.0)" class="xl">PRESAGE</text>
+<rect x="297.8" y="352.7" width="15.4" height="41.3" rx="1.6" fill="#3f6fe0" style="fill:color-mix(in oklab, var(--pos, #1c4ed8) 84%, var(--zero, #f1f3f7))"></rect>
+<circle cx="303.8" cy="356.1" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="305.5" cy="355.1" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="307.2" cy="346.9" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<text x="307.5" y="403.0" text-anchor="end" transform="rotate(-42 307.5 403.0)" class="xl">Claude 4.6</text>
+<rect x="316.8" y="379.8" width="15.4" height="14.2" rx="1.6" fill="#efb092" style="fill:color-mix(in oklab, var(--neg, #e0622d) 48%, var(--zero, #f1f3f7))"></rect>
+<circle cx="322.8" cy="383.3" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="324.5" cy="380.7" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="326.2" cy="375.3" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<text x="326.5" y="403.0" text-anchor="end" transform="rotate(-42 326.5 403.0)" class="xl added">Direct avg. (Perturb-seq)</text>
+<rect x="335.8" y="335.3" width="15.4" height="58.7" rx="1.6" fill="#e0622d" style="fill:var(--neg, #e0622d)"></rect>
+<circle cx="341.8" cy="344.7" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="343.5" cy="331.3" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="345.2" cy="330.0" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<text x="345.5" y="403.0" text-anchor="end" transform="rotate(-42 345.5 403.0)" class="xl added">Linear (Perturb-seq)</text>
+<rect x="354.8" y="302.2" width="15.4" height="91.8" rx="1.6" fill="#8c929e" style="fill:color-mix(in oklab, var(--ink, #16181d) 44%, var(--zero, #f1f3f7))"></rect>
+<circle cx="360.8" cy="311.3" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="362.5" cy="301.3" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="364.2" cy="294.0" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<text x="364.5" y="403.0" text-anchor="end" transform="rotate(-42 364.5 403.0)" class="xl">Replicate</text>
+<line x1="220" y1="394.0" x2="372" y2="394.0" class="xbase"></line>
+<line x1="388" y1="360.7" x2="540" y2="360.7" class="ax" stroke-dasharray="2.5 3"></line>
+<line x1="388" y1="327.3" x2="540" y2="327.3" class="ax" stroke-dasharray="2.5 3"></line>
+<line x1="388" y1="294.0" x2="540" y2="294.0" class="ax" stroke-dasharray="2.5 3"></line>
+<rect x="389.8" y="393.4" width="15.4" height="0.6" rx="1.6" fill="#d8dce5" style="fill:color-mix(in oklab, var(--ink, #16181d) 18%, var(--zero, #f1f3f7))"></rect>
+<circle cx="395.8" cy="393.5" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="397.5" cy="393.4" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="399.2" cy="393.3" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<text x="399.5" y="403.0" text-anchor="end" transform="rotate(-42 399.5 403.0)" class="xl">Mean</text>
+<rect x="408.8" y="376.4" width="15.4" height="17.6" rx="1.6" fill="#b2c5f2" style="fill:color-mix(in oklab, var(--pos, #1c4ed8) 32%, var(--zero, #f1f3f7))"></rect>
+<circle cx="414.8" cy="383.9" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="416.5" cy="375.5" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="418.2" cy="369.9" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<text x="418.5" y="403.0" text-anchor="end" transform="rotate(-42 418.5 403.0)" class="xl">GEARS</text>
+<rect x="427.8" y="371.2" width="15.4" height="22.8" rx="1.6" fill="#93aeee" style="fill:color-mix(in oklab, var(--pos, #1c4ed8) 46%, var(--zero, #f1f3f7))"></rect>
+<circle cx="433.8" cy="377.9" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="435.5" cy="368.6" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="437.2" cy="367.2" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<text x="437.5" y="403.0" text-anchor="end" transform="rotate(-42 437.5 403.0)" class="xl">Linear (GenePT)</text>
+<rect x="446.8" y="369.4" width="15.4" height="24.6" rx="1.6" fill="#6b90e8" style="fill:color-mix(in oklab, var(--pos, #1c4ed8) 64%, var(--zero, #f1f3f7))"></rect>
+<circle cx="452.8" cy="376.4" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="454.5" cy="371.8" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="456.2" cy="359.9" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<text x="456.5" y="403.0" text-anchor="end" transform="rotate(-42 456.5 403.0)" class="xl">PRESAGE</text>
+<rect x="465.8" y="364.8" width="15.4" height="29.2" rx="1.6" fill="#3f6fe0" style="fill:color-mix(in oklab, var(--pos, #1c4ed8) 84%, var(--zero, #f1f3f7))"></rect>
+<circle cx="471.8" cy="369.2" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="473.5" cy="367.7" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="475.2" cy="357.6" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<text x="475.5" y="403.0" text-anchor="end" transform="rotate(-42 475.5 403.0)" class="xl">Claude 4.6</text>
+<rect x="484.8" y="379.9" width="15.4" height="14.1" rx="1.6" fill="#efb092" style="fill:color-mix(in oklab, var(--neg, #e0622d) 48%, var(--zero, #f1f3f7))"></rect>
+<circle cx="490.8" cy="383.0" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="492.5" cy="381.9" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="494.2" cy="374.7" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<text x="494.5" y="403.0" text-anchor="end" transform="rotate(-42 494.5 403.0)" class="xl added">Direct avg. (Perturb-seq)</text>
+<rect x="503.8" y="353.3" width="15.4" height="40.7" rx="1.6" fill="#e0622d" style="fill:var(--neg, #e0622d)"></rect>
+<circle cx="509.8" cy="355.9" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="511.5" cy="355.5" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="513.2" cy="348.7" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<text x="513.5" y="403.0" text-anchor="end" transform="rotate(-42 513.5 403.0)" class="xl added">Linear (Perturb-seq)</text>
+<rect x="522.8" y="321.4" width="15.4" height="72.6" rx="1.6" fill="#8c929e" style="fill:color-mix(in oklab, var(--ink, #16181d) 44%, var(--zero, #f1f3f7))"></rect>
+<circle cx="528.8" cy="339.2" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="530.5" cy="312.7" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="532.2" cy="312.3" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<text x="532.5" y="403.0" text-anchor="end" transform="rotate(-42 532.5 403.0)" class="xl">Replicate</text>
+<line x1="388" y1="394.0" x2="540" y2="394.0" class="xbase"></line>
+<line x1="556" y1="360.7" x2="708" y2="360.7" class="ax" stroke-dasharray="2.5 3"></line>
+<line x1="556" y1="327.3" x2="708" y2="327.3" class="ax" stroke-dasharray="2.5 3"></line>
+<line x1="556" y1="294.0" x2="708" y2="294.0" class="ax" stroke-dasharray="2.5 3"></line>
+<rect x="557.8" y="393.4" width="15.4" height="0.6" rx="1.6" fill="#d8dce5" style="fill:color-mix(in oklab, var(--ink, #16181d) 18%, var(--zero, #f1f3f7))"></rect>
+<circle cx="563.8" cy="393.5" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="565.5" cy="393.3" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="567.2" cy="393.3" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<text x="567.5" y="403.0" text-anchor="end" transform="rotate(-42 567.5 403.0)" class="xl">Mean</text>
+<rect x="576.8" y="389.3" width="15.4" height="4.7" rx="1.6" fill="#b2c5f2" style="fill:color-mix(in oklab, var(--pos, #1c4ed8) 32%, var(--zero, #f1f3f7))"></rect>
+<circle cx="582.8" cy="391.6" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="584.5" cy="390.4" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="586.2" cy="386.1" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<text x="586.5" y="403.0" text-anchor="end" transform="rotate(-42 586.5 403.0)" class="xl">GEARS</text>
+<rect x="595.8" y="386.9" width="15.4" height="7.1" rx="1.6" fill="#93aeee" style="fill:color-mix(in oklab, var(--pos, #1c4ed8) 46%, var(--zero, #f1f3f7))"></rect>
+<circle cx="601.8" cy="389.2" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="603.5" cy="387.9" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="605.2" cy="383.7" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<text x="605.5" y="403.0" text-anchor="end" transform="rotate(-42 605.5 403.0)" class="xl">Linear (GenePT)</text>
+<rect x="614.8" y="381.8" width="15.4" height="12.2" rx="1.6" fill="#6b90e8" style="fill:color-mix(in oklab, var(--pos, #1c4ed8) 64%, var(--zero, #f1f3f7))"></rect>
+<circle cx="620.8" cy="386.7" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="622.5" cy="382.9" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="624.2" cy="375.7" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<text x="624.5" y="403.0" text-anchor="end" transform="rotate(-42 624.5 403.0)" class="xl">PRESAGE</text>
+<rect x="633.8" y="381.5" width="15.4" height="12.5" rx="1.6" fill="#3f6fe0" style="fill:color-mix(in oklab, var(--pos, #1c4ed8) 84%, var(--zero, #f1f3f7))"></rect>
+<circle cx="639.8" cy="383.5" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="641.5" cy="381.3" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="643.2" cy="379.7" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<text x="643.5" y="403.0" text-anchor="end" transform="rotate(-42 643.5 403.0)" class="xl">Claude 4.6</text>
+<rect x="652.8" y="382.6" width="15.4" height="11.4" rx="1.6" fill="#efb092" style="fill:color-mix(in oklab, var(--neg, #e0622d) 48%, var(--zero, #f1f3f7))"></rect>
+<circle cx="658.8" cy="384.2" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="660.5" cy="382.4" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="662.2" cy="381.0" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<text x="662.5" y="403.0" text-anchor="end" transform="rotate(-42 662.5 403.0)" class="xl added">Direct avg. (Perturb-seq)</text>
+<rect x="671.8" y="364.5" width="15.4" height="29.5" rx="1.6" fill="#e0622d" style="fill:var(--neg, #e0622d)"></rect>
+<circle cx="677.8" cy="364.8" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="679.5" cy="364.6" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="681.2" cy="363.9" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<text x="681.5" y="403.0" text-anchor="end" transform="rotate(-42 681.5 403.0)" class="xl added">Linear (Perturb-seq)</text>
+<rect x="690.8" y="343.1" width="15.4" height="50.9" rx="1.6" fill="#8c929e" style="fill:color-mix(in oklab, var(--ink, #16181d) 44%, var(--zero, #f1f3f7))"></rect>
+<circle cx="696.8" cy="347.1" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="698.5" cy="341.8" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<circle cx="700.2" cy="340.5" r="1.65" fill="var(--ink,#16181d)" opacity=".7"></circle>
+<text x="700.5" y="403.0" text-anchor="end" transform="rotate(-42 700.5 403.0)" class="xl">Replicate</text>
+<line x1="556" y1="394.0" x2="708" y2="394.0" class="xbase"></line>
+</svg>
+</div></div><figcaption>Adding cross-context Perturb-seq baselines to PerturbHD’s Hallmark hit-discovery benchmark across K562, RPE1, HepG2, and Jurkat (bars show means across the three published random splits; dots show individual splits). Using PerturbHD’s exact two-stage pipeline, swapping <code>GenePT</code> embeddings for cross-context Perturb-seq embeddings from the other three cell lines substantially outperforms base <code>PRESAGE</code> (run without Perturb-seq priors) and prompted <code>Claude Opus 4.6</code> on every cell line.</figcaption></figure>
+<p>Even <code>Direct avg. (Perturb-seq)</code>, with zero learned parameters and zero target-line training data, recovers <strong>26.3%</strong> of hits at a 5% budget, nearly matching <code>GEARS</code> (<strong>27.6%</strong>). Swapping <code>GenePT</code> for cross-context Perturb-seq PCA embeddings in PerturbHD’s linear pipeline (<code>Linear (Perturb-seq)</code>) lifts mean prioritization recall at a 5% budget from <strong>30.6%</strong> to <strong>50.8%</strong> across the four screens—beating both base <code>PRESAGE</code> (<strong>36.5%</strong>) and <code>Claude Opus 4.6</code> (<strong>38.0%</strong>) by 11–16 percentage points on every cell line and closing more than half of the remaining gap to the experimental replicate (<strong>61.6%</strong>). On experiment simulation at 20% FDR, mean recall similarly rises from <strong>7.3%</strong> (base <code>PRESAGE</code>) and <strong>8.6%</strong> (<code>Claude Opus 4.6</code>) to <strong>14.7%</strong> (reaching <strong>20.3%</strong> in K562). (Replacing <code>TabPFN</code> in the second stage with a second <code>RidgeCV</code> regression still reaches <strong>47.5%</strong> prioritization recall and <strong>12.8%</strong> simulation recall, confirming that the gain comes from the cross-context Perturb-seq prior.)</p>
+<h2 id="why-cross-context-transfer-is-the-real-baseline-for-single-gene-crispr">Why cross-context transfer is the real baseline for single-gene CRISPR</h2>
+<p>Stepping back, this points to a broader problem in how single-gene CRISPR benchmarks are set up. Many benchmarks still frame the task as pure <em>perturbation generalization</em>: predicting the transcriptional effect of knocking down an “unseen” gene from scratch using only gene ontologies, protein language models, or text embeddings, benchmarked against a constant training-mean baseline.</p>
+<p>For novel small molecules or combinatorial genetic perturbations, truly unseen interventions are the norm. For single-gene CRISPR knockdowns and knockouts, however, we have already perturbed most expressed human genes and measured their transcriptional response in at least one cellular context—across genome-scale Perturb-seq screens in K562,<sup><a href="#fn-replogle2022" id="fnref-replogle2022-2" data-footnote-ref="" aria-describedby="footnote-label">2</a></sup> HCT116 and HEK293T,<sup><a href="#fn-huangxatlasoriongenomewide2025" id="fnref-huangxatlasoriongenomewide2025" data-footnote-ref="" aria-describedby="footnote-label">14</a></sup> pluripotent stem cells,<sup><a href="#fn-fenggenomescalesinglecellcrispri2026" id="fnref-fenggenomescalesinglecellcrispri2026" data-footnote-ref="" aria-describedby="footnote-label">15</a></sup> and a growing list of targeted multi-line screens.</p>
+<p>In practice, anyone prioritizing single-gene CRISPR targets in a new cell type would take existing Perturb-seq screens into consideration. That means the historical training-mean baseline, which simply predicts the average response across all training perturbations for every unseen knockdown, is not sufficient anymore. Single-gene CRISPR benchmarks should include cross-context Perturb-seq as a standard baseline, whether by directly averaging a gene’s measured effect across existing screens or by fitting a simple linear model on those profiles.</p>
+<section data-footnotes="" class="footnotes"><h2 id="footnote-label">References</h2>
+<ol>
+<li id="fn-perturbhd">
+<p>Bereket MD, Leskovec J. Are Current AI Virtual Cell Models Useful for Scientific Discovery? <em>bioRxiv</em> (2026). <a href="https://doi.org/10.64898/2026.04.23.719015">doi.org/10.64898/2026.04.23.719015</a> <a href="#fnref-perturbhd" data-footnote-backref="" aria-label="Back to reference 1" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="fn-replogle2022">
+<p>Replogle JM, Saunders RA, Pogson AN, et al. Mapping information-rich genotype-phenotype landscapes with genome-scale Perturb-seq. <em>Cell</em> 185, 2559–2575.e28 (2022). <a href="https://doi.org/10.1016/j.cell.2022.05.013">doi.org/10.1016/j.cell.2022.05.013</a> <a href="#fnref-replogle2022" data-footnote-backref="" aria-label="Back to reference 2" class="data-footnote-backref">↩</a> <a href="#fnref-replogle2022-2" data-footnote-backref="" aria-label="Back to reference 2-2" class="data-footnote-backref">↩<sup>2</sup></a></p>
+</li>
+<li id="fn-trade">
+<p>Nadig A, Replogle JM, Pogson AN, et al. Transcriptome-wide analysis of differential expression in perturbation atlases. <em>Nature Genetics</em> 57, 1228–1237 (2025). <a href="https://doi.org/10.1038/s41588-025-02169-3">doi.org/10.1038/s41588-025-02169-3</a> <a href="#fnref-trade" data-footnote-backref="" aria-label="Back to reference 3" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="fn-schaferprincipledevaluationsinglecell2026">
+<p>Schäfer PSL, Reid KA, Boldyga Z, Aksu ED, Hakem H, Saez-Rodriguez J. Towards Principled Evaluation of Single-Cell Perturbation Prediction Models. <em>bioRxiv</em> (2026). <a href="https://doi.org/10.64898/2026.07.23.740433">doi.org/10.64898/2026.07.23.740433</a> <a href="#fnref-schaferprincipledevaluationsinglecell2026" data-footnote-backref="" aria-label="Back to reference 4" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="fn-brouwerassaybenchassaylevelvirtual2026">
+<p>De Brouwer E, Edwards C, Wu A, et al. AssayBench: An Assay-Level Virtual Cell Benchmark for LLMs and Agents. <em>arXiv</em> (2026). <a href="https://doi.org/10.48550/arXiv.2605.10876">doi.org/10.48550/arXiv.2605.10876</a> <a href="#fnref-brouwerassaybenchassaylevelvirtual2026" data-footnote-backref="" aria-label="Back to reference 5" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="fn-houassessinggpt4cell2024">
+<p>Hou W, Ji Z. Assessing GPT-4 for cell type annotation in single-cell RNA-seq analysis. <em>Nature Methods</em> 21, 1462–1465 (2024). <a href="https://doi.org/10.1038/s41592-024-02235-4">doi.org/10.1038/s41592-024-02235-4</a> <a href="#fnref-houassessinggpt4cell2024" data-footnote-backref="" aria-label="Back to reference 6" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="fn-gears">
+<p>Roohani Y, Huang K, Leskovec J. Predicting transcriptional outcomes of novel multigene perturbations with GEARS. <em>Nature Biotechnology</em> 42, 927–935 (2024). <a href="https://doi.org/10.1038/s41587-023-01905-6">doi.org/10.1038/s41587-023-01905-6</a> <a href="#fnref-gears" data-footnote-backref="" aria-label="Back to reference 7" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="fn-chensimpleeffectiveembedding2024">
+<p>Chen Y, Zou J. Simple and effective embedding model for single-cell biology built from ChatGPT. <em>Nature Biomedical Engineering</em> 9, 483–493 (2025). <a href="https://doi.org/10.1038/s41551-024-01284-6">doi.org/10.1038/s41551-024-01284-6</a> <a href="#fnref-chensimpleeffectiveembedding2024" data-footnote-backref="" aria-label="Back to reference 8" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="fn-genepert">
+<p>Chen Y, Zou J. GenePert: Leveraging GenePT Embeddings for Gene Perturbation Prediction. <em>bioRxiv</em> (2024). <a href="https://doi.org/10.1101/2024.10.27.620513">doi.org/10.1101/2024.10.27.620513</a> <a href="#fnref-genepert" data-footnote-backref="" aria-label="Back to reference 9" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="fn-presage">
+<p>Littman R, Levine J, Maleki S, et al. Gene-embedding-based prediction and functional evaluation of perturbation expression responses with PRESAGE. <em>bioRxiv</em> (2025). <a href="https://doi.org/10.1101/2025.06.03.657653">doi.org/10.1101/2025.06.03.657653</a> <a href="#fnref-presage" data-footnote-backref="" aria-label="Back to reference 10" class="data-footnote-backref">↩</a> <a href="#fnref-presage-2" data-footnote-backref="" aria-label="Back to reference 10-2" class="data-footnote-backref">↩<sup>2</sup></a> <a href="#fnref-presage-3" data-footnote-backref="" aria-label="Back to reference 10-3" class="data-footnote-backref">↩<sup>3</sup></a> <a href="#fnref-presage-4" data-footnote-backref="" aria-label="Back to reference 10-4" class="data-footnote-backref">↩<sup>4</sup></a></p>
+</li>
+<li id="fn-replicate_note">
+<p>Only K562 has a true cross-experiment replicate (the overlapping knockdowns from Replogle et al.’s separate genome-wide K562 screen). For RPE1, HepG2, and Jurkat—where only a single screen exists—PerturbHD holds out 50% of the 10x Genomics GEM groups (droplet batches from the same screen) as a technical-split replicate, trains and scores all models on the remaining 50%, and maps the replicate shifts through the same <code>TabPFN</code> stage. <a href="#fnref-replicate_note" data-footnote-backref="" aria-label="Back to reference 11" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="fn-hollmannaccuratepredictionssmall2025">
+<p>Hollmann N, Müller S, Purucker L, et al. Accurate predictions on small data with a tabular foundation model. <em>Nature</em> 637, 319–326 (2025). <a href="https://doi.org/10.1038/s41586-024-08328-6">doi.org/10.1038/s41586-024-08328-6</a> <a href="#fnref-hollmannaccuratepredictionssmall2025" data-footnote-backref="" aria-label="Back to reference 12" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="fn-stage2_note">
+<p>Fitting a second supervised model on top of predicted expression is a strange evaluation choice: if a model systematically flipped every expression change (predicting downregulation instead of upregulation) or put pathway responses onto the wrong genes, <code>TabPFN</code> would simply learn to invert or reweight those predictions on the training split and still score it well. Scoring the predicted expression profiles directly with <code>AUCell</code> (or training models to predict pathway scores from the start) would test the predictions as-is without a second model correcting them, though I kept PerturbHD’s two-stage pipeline here to stay directly comparable to their published numbers. <a href="#fnref-stage2_note" data-footnote-backref="" aria-label="Back to reference 13" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="fn-huangxatlasoriongenomewide2025">
+<p>Huang AC, Hsieh T-HS, Zhu J, et al. X-Atlas/Orion: Genome-wide Perturb-seq Datasets via a Scalable Fix-Cryopreserve Platform for Training Dose-Dependent Biological Foundation Models. <em>bioRxiv</em> (2025). <a href="https://doi.org/10.1101/2025.06.11.659105">doi.org/10.1101/2025.06.11.659105</a> <a href="#fnref-huangxatlasoriongenomewide2025" data-footnote-backref="" aria-label="Back to reference 14" class="data-footnote-backref">↩</a></p>
+</li>
+<li id="fn-fenggenomescalesinglecellcrispri2026">
+<p>Feng C, Peets EM, Zhou Y, et al. A genome-scale single-cell CRISPRi map of trans gene regulation across human pluripotent stem cell lines. <em>Cell Genomics</em> 6, 101076 (2026). <a href="https://doi.org/10.1016/j.xgen.2025.101076">doi.org/10.1016/j.xgen.2025.101076</a> <a href="#fnref-fenggenomescalesinglecellcrispri2026" data-footnote-backref="" aria-label="Back to reference 15" class="data-footnote-backref">↩</a></p>
+</li>
+</ol>
+</section><p class="oops">Spotted a mistake? <a href="#" data-m="ZWQuZ3JlYmxlZGllaC1pbnVAcmVmZWFoY3MucHBpbGlocA==" data-q="subject=Benchmarking%20Frontier%20LLMs%20Against%20%E2%80%9CVirtual%20Cell%E2%80%9D%20Models%3A%20A%20Note%20on%20PerturbHD">Email me</a>. I am always happy to be corrected.</p></article></main><footer><a href="#" data-m="ZWQuZ3JlYmxlZGllaC1pbnVAcmVmZWFoY3MucHBpbGlocA==">Email</a><a href="https://github.com/psl-schaefer" rel="me">GitHub</a><a href="https://scholar.google.com/citations?user=EHQPhXAAAAAJ" rel="me">Google Scholar</a><a href="https://orcid.org/0009-0008-4403-8592" rel="me">ORCID</a><a href="https://www.linkedin.com/in/philipp-sl-schaefer/" rel="me">LinkedIn</a><a href="https://x.com/psl_schaefer" rel="me">X</a><a href="https://substack.com/@philippsvenlarsschaefer" rel="me">Substack</a></footer><script type="module">document.querySelector(`#theme`).addEventListener(`click`,()=>{let e=document.documentElement,t=e.dataset.theme??(matchMedia(`(prefers-color-scheme: dark)`).matches?`dark`:`light`);e.dataset.theme=t===`dark`?`light`:`dark`,localStorage.setItem(`theme`,e.dataset.theme)});for(let e of document.querySelectorAll(`a[data-m]`)){let t=[...atob(e.dataset.m)].reverse().join(``);e.href=`${atob(`bWFpbHRvOg==`)}${t}${e.dataset.q?`?${e.dataset.q}`:``}`,`mtext`in e.dataset&&(e.textContent=t)}</script></body></html><script type="module">var e=[...document.querySelectorAll(`.toc a`)],t=e.map(e=>document.getElementById(decodeURIComponent(e.hash.slice(1)))),n=()=>{let n=t.findLastIndex(e=>e.getBoundingClientRect().top<140);innerHeight+scrollY>document.body.scrollHeight-4&&(n=t.length-1),e.forEach((e,t)=>e.classList.toggle(`on`,t===Math.max(0,n)))};addEventListener(`scroll`,n,{passive:!0}),n();var r=document.querySelector(`article`),i=[...document.querySelectorAll(`a[data-footnote-ref]`)];if(r&&i.length){let e=document.createElement(`div`);e.className=`fn-tip`,e.setAttribute(`role`,`tooltip`),e.hidden=!0,r.append(e);let t=0,n=()=>{t=window.setTimeout(()=>{e.hidden=!0},140)},a=n=>{clearTimeout(t);let r=document.getElementById(decodeURIComponent(n.hash.slice(1)));if(!r)return;let i=r.cloneNode(!0);i.querySelectorAll(`[data-footnote-backref]`).forEach(e=>e.remove()),e.replaceChildren(...i.childNodes),e.hidden=!1;let a=n.getBoundingClientRect(),o=e.getBoundingClientRect(),s=Math.min(Math.max(12,a.left+a.width/2-o.width/2),innerWidth-o.width-12),c=a.bottom+7,l=c+o.height>innerHeight-12&&a.top-7-o.height>12?a.top-o.height-7:c;e.style.left=`${s}px`,e.style.top=`${l}px`};for(let e of i)e.addEventListener(`pointerenter`,t=>{t.pointerType!==`touch`&&a(e)}),e.addEventListener(`pointerleave`,n),e.addEventListener(`focus`,()=>a(e)),e.addEventListener(`blur`,n);e.addEventListener(`pointerenter`,()=>clearTimeout(t)),e.addEventListener(`pointerleave`,n),addEventListener(`keydown`,t=>{t.key===`Escape`&&(e.hidden=!0)}),addEventListener(`scroll`,()=>{!e.hidden&&!e.matches(`:hover`)&&(e.hidden=!0)},{passive:!0})}</script>
