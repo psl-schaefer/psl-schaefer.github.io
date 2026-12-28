@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://psl-schaefer.github.io/sitemap.xml
